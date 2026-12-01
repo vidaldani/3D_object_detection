@@ -604,8 +604,31 @@ _SPIN_CFG = {
 # ---------------------------------------------------------------------------
 # User-management helpers
 # ---------------------------------------------------------------------------
+_PBKDF2_ITERS = 200_000
+
+
 def _hash_pw(pw: str) -> str:
-    return hashlib.sha256(pw.encode("utf-8")).hexdigest()
+    """Salted PBKDF2-SHA256 hash, safe to store in the git-tracked users.json."""
+    salt = os.urandom(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, _PBKDF2_ITERS)
+    return f"pbkdf2_sha256${_PBKDF2_ITERS}${salt.hex()}${dk.hex()}"
+
+
+def _verify_pw(pw: str, stored: str) -> bool:
+    """Check pw against a stored hash (PBKDF2 format, or legacy unsalted SHA-256)."""
+    import hmac as _hmac
+    if not stored:
+        return False
+    if stored.startswith("pbkdf2_sha256$"):
+        try:
+            _, iters, salt_hex, dk_hex = stored.split("$")
+            dk = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"),
+                                     bytes.fromhex(salt_hex), int(iters))
+            return _hmac.compare_digest(dk.hex(), dk_hex)
+        except Exception:
+            return False
+    legacy = hashlib.sha256(pw.encode("utf-8")).hexdigest()
+    return _hmac.compare_digest(legacy, stored)
 
 
 def _migrate_users_format(stored: dict) -> list:
@@ -636,10 +659,10 @@ def _users_path(root: str) -> str:
 def _load_project_users(root: str) -> list | None:
     """Return list of user dicts for this project, or None if none configured.
 
-    User list (username + role) is stored in <dataset_root>/users.json so it
-    travels with the git repo and is shared across all annotators.
-    Password hashes are kept in the local project file only (private per machine)
-    and merged in at load time.
+    User list (username, role and salted password hash) is stored in
+    <dataset_root>/users.json so it travels with the git repo: a password set
+    on one machine works on every machine after a git pull.
+    Hashes from the old per-machine project file are migrated into users.json.
     """
     # Load shared user list from dataset folder (git-tracked)
     users_file = _users_path(root)
@@ -648,13 +671,17 @@ def _load_project_users(root: str) -> list | None:
             with open(users_file) as f:
                 shared = json.load(f)
             users = _migrate_users_format(shared)
-            # Merge in local password hashes
+            # Migrate password hashes that only exist in the local project file
             local_data = _load_project_file(root)
-            local_pw = {}
-            if local_data and "password_hashes" in local_data:
-                local_pw = local_data["password_hashes"]
+            local_pw = (local_data or {}).get("password_hashes", {})
+            migrated = False
             for u in users:
-                u["password_hash"] = local_pw.get(u["username"], "")
+                if not u.get("password_hash") and local_pw.get(u["username"]):
+                    u["password_hash"] = local_pw[u["username"]]
+                    migrated = True
+                u.setdefault("password_hash", "")
+            if migrated:
+                _save_project_users(root, users)
             return users
         except Exception:
             pass
@@ -697,25 +724,24 @@ def _load_project_users(root: str) -> list | None:
 def _save_project_users(root: str, users: list | dict):
     """Persist users for a project.
 
-    Roles are written to <dataset_root>/users.json (git-tracked, shared).
-    Password hashes are written to the local project file only (private).
+    Username, role and salted password hash are written to
+    <dataset_root>/users.json (git-tracked, shared across machines).
     """
     if isinstance(users, dict):
         users = _migrate_users_format(users)
 
-    # Write shared file: username + role only, no passwords
-    shared = [{"username": u["username"], "role": u.get("role", "annotator")}
-              for u in users]
+    shared = []
+    for u in users:
+        entry = {"username": u["username"], "role": u.get("role", "annotator")}
+        if u.get("password_hash"):
+            entry["password_hash"] = u["password_hash"]
+        shared.append(entry)
     try:
         with open(_users_path(root), "w") as f:
             json.dump(shared, f, indent=2)
+            f.write("\n")
     except Exception:
         pass
-
-    # Write password hashes to local project file
-    pw_map = {u["username"]: u.get("password_hash", "")
-              for u in users if u.get("password_hash")}
-    _save_project_file(root, {"dataset_root": root, "password_hashes": pw_map})
 
 
 class LoginDialog(QDialog):
@@ -802,11 +828,16 @@ class LoginDialog(QDialog):
             if self._dataset_root:
                 _save_project_users(self._dataset_root, self._users)
         else:
-            if _hash_pw(entered_pw) != record["password_hash"]:
+            if not _verify_pw(entered_pw, record["password_hash"]):
                 QMessageBox.warning(self, "Login failed", "Incorrect password.")
                 self._pw_edit.clear()
                 self._pw_edit.setFocus()
                 return
+            # Upgrade legacy unsalted SHA-256 hashes to salted PBKDF2
+            if not record["password_hash"].startswith("pbkdf2_sha256$"):
+                record["password_hash"] = _hash_pw(entered_pw)
+                if self._dataset_root:
+                    _save_project_users(self._dataset_root, self._users)
 
         self.logged_in_user = {"username": username, "role": role}
         self.accept()
@@ -3731,6 +3762,15 @@ class LabelEditorWindow(QMainWindow):
                 if doc.get("review") and not meta.get("review"):
                     meta["review"] = doc["review"]
 
+                # verified: read from JSON (source of truth across machines)
+                if doc.get("verified_by") and not meta.get("verified_by"):
+                    meta["verified_by"] = doc["verified_by"]
+                    meta["verified_at"] = doc.get("verified_at", "")
+                    self._update_frame_meta(frame_id, {
+                        "verified_by": meta["verified_by"],
+                        "verified_at": meta["verified_at"],
+                    })
+
         return meta
 
     def _apply_file_filter(self):
@@ -5099,7 +5139,7 @@ class LabelEditorWindow(QMainWindow):
             return
         current_name = self._current_user["username"]
         admin_rec = next((u for u in users if u.get("username") == current_name), None)
-        if admin_rec is None or _hash_pw(pw) != admin_rec.get("password_hash", ""):
+        if admin_rec is None or not _verify_pw(pw, admin_rec.get("password_hash", "")):
             QMessageBox.warning(self, "Wrong password", "Incorrect password.")
             return
 
@@ -5124,6 +5164,8 @@ class LabelEditorWindow(QMainWindow):
         }
         for fid in frame_ids:
             self._update_frame_meta(fid, updates)
+            # Also store in the annotation JSON so verification travels with git
+            self._patch_frame_json(fid, updates)
             # Clear open review items on verification
             meta = self._frame_meta(fid)
             if meta.get("review", {}).get("items"):
