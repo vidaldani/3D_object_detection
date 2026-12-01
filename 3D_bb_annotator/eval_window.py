@@ -64,9 +64,12 @@ def _clip_polygon_by_half_plane(poly: np.ndarray, p1: np.ndarray,
         if d_cur >= 0:
             result.append(cur)
         if (d_cur >= 0) != (d_nxt >= 0):
-            denom = (p2[0]-p1[0])*(nxt[1]-cur[1]) - (p2[1]-p1[1])*(nxt[0]-cur[0])
+            # t = [(p1-cur) × (p2-p1)] / [(nxt-cur) × (p2-p1)]
+            dpx, dpy = p2[0] - p1[0], p2[1] - p1[1]
+            dcx, dcy = nxt[0] - cur[0], nxt[1] - cur[1]
+            denom = dcx * dpy - dcy * dpx
             if abs(denom) > 1e-12:
-                t = ((p1[0]-cur[0])*(nxt[1]-cur[1])-(p1[1]-cur[1])*(nxt[0]-cur[0])) / denom
+                t = ((p1[0] - cur[0]) * dpy - (p1[1] - cur[1]) * dpx) / denom
                 result.append(cur + t * (nxt - cur))
     return np.array(result) if result else np.empty((0, 2))
 

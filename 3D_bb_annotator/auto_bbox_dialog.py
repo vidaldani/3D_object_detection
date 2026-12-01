@@ -1163,7 +1163,8 @@ class AutoBBoxValidationDialog(QDialog):
                 ax.plot([mean_xz[0] - scale*u[0], mean_xz[0] + scale*u[0]],
                         [mean_xz[1] - scale*u[1], mean_xz[1] + scale*u[1]],
                         "r--", linewidth=1)
-                ax.set_title(f"2D density≥{value}  →  yaw={yaw_d:.1f}°  removed {pct_removed:.0f}%",
+                # Preliminary title shows raw hull-edge direction (visualisation only)
+                ax.set_title(f"2D density≥{value}  →  hull edge={yaw_d:.1f}°  removed {pct_removed:.0f}%",
                              color="#d4d4d4")
 
             # Re-run full pose with this density so Accept uses the slider value.
@@ -1181,6 +1182,11 @@ class AutoBBoxValidationDialog(QDialog):
                 self._estimated_center     = center
                 self._estimated_dimensions = dimensions
                 self._estimated_yaw        = yaw_deg
+                # Update title to show the actual final yaw (long-axis after face classification)
+                if result is not None:
+                    ax.set_title(
+                        f"2D density≥{value}  →  final yaw={yaw_deg:.1f}°  removed {pct_removed:.0f}%",
+                        color="#d4d4d4")
                 self._pose_label.setText(
                     f"Center: ({center[0]:.3f}, {center[1]:.3f}, {center[2]:.3f}) m   "
                     f"Dims (L×W×H): {dimensions[0]:.3f}×{dimensions[2]:.3f}×{dimensions[1]:.3f} m   "

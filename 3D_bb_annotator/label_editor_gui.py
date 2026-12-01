@@ -2418,8 +2418,6 @@ class LabelEditorWindow(QMainWindow):
         self._eval_obj_list.currentItemChanged.connect(self._eval_refresh_comparison)
         lay.addWidget(self._eval_obj_list, stretch=1)
 
-        lay.addWidget(QLabel("Metrics:"))
-
         self._eval_metrics_row_labels = ["AP@0.5", "AP@0.25", "mAP/cls", "ATE(m)", "AOE(°)", "FPS"]
         _METRIC_TIPS = [
             "Average Precision at IoU threshold 0.50",
@@ -2454,11 +2452,6 @@ class LabelEditorWindow(QMainWindow):
             gt_it.setFlags(Qt.ItemIsEnabled)
             gt_it.setTextAlignment(Qt.AlignCenter)
             self._eval_metrics_table.setItem(r, 1, gt_it)
-        self._eval_metrics_table.setContextMenuPolicy(Qt.CustomContextMenu)
-        self._eval_metrics_table.customContextMenuRequested.connect(self._eval_metrics_context_menu)
-        lay.addWidget(self._eval_metrics_table)
-        QTimer.singleShot(0, self._adjust_metrics_table_height)
-
         lay.addWidget(QLabel("Dimensions:"))
 
         self._eval_cmp_row_labels = ["X", "Y", "Z", "Length", "Width", "Height", "Yaw (°)", "IoU"]
@@ -2484,6 +2477,12 @@ class LabelEditorWindow(QMainWindow):
             self._eval_cmp_table.setItem(r, 0, it)
         lay.addWidget(self._eval_cmp_table)
         QTimer.singleShot(0, self._adjust_dim_table_height)
+
+        self._eval_metrics_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self._eval_metrics_table.customContextMenuRequested.connect(self._eval_metrics_context_menu)
+        lay.addWidget(QLabel("Metrics:"))
+        lay.addWidget(self._eval_metrics_table)
+        QTimer.singleShot(0, self._adjust_metrics_table_height)
 
         splitter.addWidget(top_pane)
 
@@ -4219,7 +4218,16 @@ class LabelEditorWindow(QMainWindow):
                                             height=head_len, radius=0.013),
                                     color=pred_col, opacity=0.9)
 
-                            lbl_txt = f"{_sel_idx}  {cat_name}\n[{mname}]"
+                            iou_str = ""
+                            try:
+                                from eval_window import iou_3d as _iou_3d
+                                gt_b3d = self._eval_gt_objects[_sel_idx].get("bbox_3d")
+                                if gt_b3d is not None:
+                                    iou_val = _iou_3d(pred["bbox_3d"], gt_b3d)
+                                    iou_str = f"\nIoU ({mname}) = {iou_val:.2f}"
+                            except Exception:
+                                pass
+                            lbl_txt = f"{_sel_idx}  {cat_name}{iou_str}"
                             self.plotter.add_point_labels(
                                 [lbl_pos], [lbl_txt],
                                 font_size=16, text_color=pred_col,
@@ -6052,6 +6060,12 @@ class LabelEditorWindow(QMainWindow):
         self.statusBar().showMessage(message, 8000)
         if is_error:
             QMessageBox.warning(self, "Git sync", message)
+        elif "pulled" in message:
+            # New commits were fetched — refresh the frame list and reload the current frame
+            self._refresh_list(keep_row=self.frame_list.currentRow())
+            if self._current_frame_id:
+                self._coco_frame_cache.pop(self._current_frame_id, None)
+                self._load_frame(self._current_frame_id)
 
     def _git_has_annotation_changes(self) -> bool:
         """Return True if there are staged/unstaged changes under LOCO_3D/."""
