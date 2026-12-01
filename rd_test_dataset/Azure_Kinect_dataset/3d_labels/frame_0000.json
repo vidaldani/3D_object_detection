@@ -6,9 +6,9 @@
 		{
 			"name": "forklift",
 			"centroid": {
-				"x": 0.48058325,
-				"y": -0.52906,
-				"z": 2.78003317
+				"x": 0.481,
+				"y": -0.529,
+				"z": 2.78
 			},
 			"dimensions": {
 				"length": 1.29,
@@ -16,9 +16,27 @@
 				"height": 2.83
 			},
 			"rotations": {
-				"x": 0,
+				"x": 0.0,
 				"y": 176.0,
-				"z": 0
+				"z": 0.0
+			}
+		},
+		{
+			"name": "pallet",
+			"centroid": {
+				"x": -3.0,
+				"y": 0.85,
+				"z": 4.5
+			},
+			"dimensions": {
+				"length": 1.2,
+				"width": 0.8,
+				"height": 0.144
+			},
+			"rotations": {
+				"x": 0.0,
+				"y": 0.0,
+				"z": 0.0
 			}
 		}
 	]
